@@ -4,21 +4,29 @@
 // 假 LLM 用簡單規則代替真模型，所以唔使 API key。
 //
 // 行法：
-//   go run ./client                          # 預設：alice 問 A123
-//   go run ./client "我張單 B999 去到邊？"      # alice 問 bob 張單 → 冇權
-//   go run ./client "我有咩訂單？"
-//   go run ./client "我有咩訂單？" token-bob    # 換做 bob
+//
+//	go run ./client                          # 預設：alice 問 A123
+//	go run ./client "我張單 B999 去到邊？"      # alice 問 bob 張單 → 冇權
+//	go run ./client "我有咩訂單？"
+//	go run ./client "我有咩訂單？" token-bob    # 換做 bob
+//
+// 上載 PDF（-pdf 一定要放喺問題前面）：
+//
+//	go run ./client -pdf samples/order-A124.pdf "呢張單去到邊？"
 package main
 
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"regexp"
 	"strings"
+
+	"fakemcp/pdftext"
 )
 
 const mcpURL = "http://localhost:8080/mcp"
@@ -90,8 +98,14 @@ type ToolCall struct {
 
 var orderIDPattern = regexp.MustCompile(`[A-Za-z]\d{3}`)
 
-func fakeLLMDecide(question string) *ToolCall {
-	if id := orderIDPattern.FindString(question); id != "" {
+func fakeLLMDecide(question, document string) *ToolCall {
+	// 先睇問題有冇單號，冇就去上載嘅文件度搵
+	// （假 LLM 只識用 regex，所以文件入面嘅惡意指示騙唔到佢；真 LLM 就要小心）
+	id := orderIDPattern.FindString(question)
+	if id == "" {
+		id = orderIDPattern.FindString(document)
+	}
+	if id != "" {
 		return &ToolCall{Name: "get_order_status", Arguments: map[string]any{"order_id": id}}
 	}
 	if strings.Contains(question, "訂單") || strings.Contains(strings.ToLower(question), "order") {
@@ -110,13 +124,27 @@ func fakeLLMAnswer(toolText string, isError bool) string {
 // ========== 主流程：對應流程圖 8 步 ==========
 
 func main() {
+	pdfPath := flag.String("pdf", "", "上載嘅訂單 PDF（可選）")
+	flag.Parse()
+	args := flag.Args()
+
 	question := "我張單 A123 去到邊？"
 	token := "token-alice"
-	if len(os.Args) > 1 {
-		question = os.Args[1]
+	if len(args) > 0 {
+		question = args[0]
 	}
-	if len(os.Args) > 2 {
-		token = os.Args[2]
+	if len(args) > 1 {
+		token = args[1]
+	}
+
+	// 有上載 PDF 就先抽文字（喺 client 做，唔經 MCP）
+	document := ""
+	if *pdfPath != "" {
+		text, err := pdftext.Extract(*pdfPath)
+		if err != nil {
+			fail(err)
+		}
+		document = text
 	}
 
 	mcp := &MCPClient{token: token}
@@ -131,7 +159,12 @@ func main() {
 	}
 	mcp.Notify("notifications/initialized")
 
-	step(1, "客人發問", question)
+	if document == "" {
+		step(1, "客人發問", question)
+	} else {
+		step(1, "客人發問 + 上載 PDF（client 抽出嘅文字會一齊送去 LLM）",
+			question+"\n\n"+pdftext.Wrap(document))
+	}
 
 	// 問 MCP server 有咩 tools，再交畀 LLM
 	toolsJSON, err := mcp.Call("tools/list", nil)
@@ -140,7 +173,7 @@ func main() {
 	}
 	step(2, "Backend 第 1 次 call LLM（送：問題 + tools/list 攞到嘅 tools）", pretty(toolsJSON))
 
-	tc := fakeLLMDecide(question)
+	tc := fakeLLMDecide(question, document)
 	if tc == nil {
 		step(3, "LLM 直接回答（唔需要 tool）", "我係訂單客服，可以幫你查訂單狀態。")
 		return
