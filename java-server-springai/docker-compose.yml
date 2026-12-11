@@ -1,0 +1,24 @@
+# 喺 IntelliJ run app 會自動開（spring-boot-docker-compose）
+# 想手動開：docker compose up -d     停：docker compose down
+services:
+  # PostgreSQL + pgvector：訂單同 RAG 嘅向量都存喺度
+  pgvector:
+    image: pgvector/pgvector:pg16
+    labels:
+      # 話畀 Spring Boot 知呢個係 Postgres（image 名唔係 postgres，佢自己認唔到）
+      org.springframework.boot.service-connection: postgres
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+    ports:
+      - "5432:5432"
+
+  # Adminer：用瀏覽器睇 DB（代替 H2 Console）
+  # http://localhost:8081  System 揀 PostgreSQL，Server 填 pgvector，User / Password 填 app，Database 填 orders
+  adminer:
+    image: adminer
+    ports:
+      - "8081:8080"
+    depends_on:
+      - pgvector

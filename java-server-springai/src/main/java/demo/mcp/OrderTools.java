@@ -19,9 +19,20 @@ import org.springframework.stereotype.Component;
 public class OrderTools {
 
     private final OrderService service;
+    private final DocSearchService docs;
 
-    public OrderTools(OrderService service) {
+    public OrderTools(OrderService service, DocSearchService docs) {
         this.service = service;
+        this.docs = docs;
+    }
+
+    @McpTool(name = "search_docs",
+            description = "搜尋公司政策文件（退貨、運費、送貨時間、保養、取消訂單）。"
+                    + "回答任何政策問題之前都要用呢個 tool，答案要講明引用咗邊份文件。")
+    public CallToolResult searchDocs(
+            @McpToolParam(description = "要搵嘅問題或者關鍵字，例如：已拆封嘅耳機可唔可以退", required = true)
+            String query) {
+        return toResult(docs.search(query));
     }
 
     @McpTool(name = "get_order_status", description = "用訂單編號查詢訂單狀態同入面嘅貨品")
